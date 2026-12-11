@@ -80,6 +80,14 @@ _pulseIdPv(slotName + " PULSEID", 0),
 _loopCounter(slotName + " COUNTER", 0),
 _statusstrPv(slotName + " STATUSSTR"),
 _actuatorLastUpdatePv(slotName + " ACTUPDATE"),
+_stallActivePv(slotName + " STALLACTIVE", false),
+_stallCountPv(slotName + " STALLCNT", 0),
+_stallBehindCyclesPv(slotName + " STALLBEHIND", 0),
+_stallMeasCyclesPv(slotName + " STALLMEAS", 0),
+_stallActPulseIdCyclesPv(slotName + " STALLACTPID", 0),
+_stallNoValueCyclesPv(slotName + " STALLNOVAL", 0),
+_stallWriteFailCyclesPv(slotName + " STALLWRFAIL", 0),
+_activeStalls(0),
 _eventReceiver(NULL),
 _skipTmitCheck(false),
 _fakeBeam(false),
@@ -111,6 +119,7 @@ _bcastStatesPv(slotName + " BCASTSTATES")
 
     // initialize PV updates via I/O Intr
     _actuatorLastUpdatePv.initScanList();
+    _stallActivePv.initScanList();
     _pulseIdPv.initScanList();
     _statusstrPv.initScanList();
 

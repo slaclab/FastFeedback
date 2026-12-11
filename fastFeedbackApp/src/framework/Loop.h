@@ -87,6 +87,28 @@ private:
     void setActuatorsReference();
 
     /**
+     * Reasons a beam cycle in ENABLE mode ended without any actuator being
+     * written. These paths used to fail silently (no STATUSSTR message).
+     */
+    enum StallReason {
+        STALL_LOOP_BEHIND = 0,     // pending events -> writes skipped
+        STALL_MEAS_STATUS,         // measurement status/pulse id mismatch
+        STALL_ACT_PULSE_MISMATCH,  // actuator pulse id mismatch
+        STALL_NOTHING_TO_WRITE,    // no actuator had a SET value (states unused)
+        STALL_WRITE_FAILED,        // value pending but channel write failed
+        STALL_REASON_COUNT
+    };
+
+    void noteStalledCycle(StallReason reason);
+    void noteActuatorWrite(const epicsTimeStamp &now);
+    void resetStallWatch();
+    void closeStall(const char *how, const epicsTimeStamp &now);
+    void endStallRun(const char *how, const epicsTimeStamp &now);
+    void setStallActive(bool active);
+    std::string formatStallReasons();
+    std::string stallLabel();
+
+    /**
      * This is the configuration for the Loop. It is shared among the Loops
      * of the same LoopThread, in case of multiple pattern masks
      */
@@ -167,6 +189,33 @@ private:
 
     char _timeString[256];
     epicsTimeStamp _lastActuatorTimestamp;
+
+    /** Time of the last cycle that actually wrote at least one actuator */
+    epicsTimeStamp _lastWriteTime;
+
+    /** Start of the current run of consecutive stalled cycles (0 = none) */
+    epicsTimeStamp _stallStart;
+
+    /** Time of the most recent stalled cycle */
+    epicsTimeStamp _lastStallCycle;
+
+    /** Time the last stall message was posted (0 = not reported) */
+    epicsTimeStamp _lastStallReport;
+
+    /** Stalled cycles per reason since the current stall started */
+    unsigned long _stallCounts[STALL_REASON_COUNT];
+
+    /** True while the current stall has passed STALL_TIMEOUT (reported) */
+    bool _stallActive;
+
+    /** True if the start of the current stall was written to the IOC log */
+    bool _stallLogged;
+
+    /** Stalls not written to the IOC log because of the rate limit */
+    unsigned long _suppressedStalls;
+
+    /** Time the last stall start was written to the IOC log (0 = never) */
+    epicsTimeStamp _lastStallLogTime;
 };
 
 FF_NAMESPACE_END

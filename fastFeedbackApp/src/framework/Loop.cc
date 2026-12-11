@@ -14,9 +14,17 @@
 #include "ExecConfiguration.h"
 #include "PatternManager.h"
 #include <evrPattern.h>
+#include <sstream>
+#include <errlog.h>
 
 
 USING_FF_NAMESPACE
+
+// Stall detection thresholds in seconds, see Loop::noteStalledCycle()
+static const epicsUInt32 STALL_TIMEOUT = 30;
+static const epicsUInt32 STALL_GAP_SECONDS = 5;
+static const epicsUInt32 STALL_REPORT_PERIOD = 10;
+static const epicsUInt32 STALL_LOG_INTERVAL = 600;
 
 
 /**
@@ -55,9 +63,19 @@ _calculateStats(50, "Loop Processing Stats (calculate)"),
 _calculateFailStats(50, "Loop Processing Stats (calculate FAIL)"),
 _skipTmit(false),
 _firstPass(true),
-_previousHadBeam(false) {
+_previousHadBeam(false),
+_lastWriteTime(),
+_stallStart(),
+_lastStallCycle(),
+_lastStallReport(),
+_stallCounts(),
+_stallActive(false),
+_stallLogged(false),
+_suppressedStalls(0),
+_lastStallLogTime() {
   epicsTimeGetCurrent(&_lastActuatorTimestamp);
   _lastActuatorTimestamp.secPastEpoch = 0;
+  resetStallWatch();
 }
 
 /**
@@ -93,10 +111,20 @@ _calculateStats(50, "Loop Processing Stats (calculate)"),
 _calculateFailStats(50, "Loop Processing Stats (calculate FAIL)"),
 _skipTmit(false),
 _firstPass(true),
-_previousHadBeam(false) {
+_previousHadBeam(false),
+_lastWriteTime(),
+_stallStart(),
+_lastStallCycle(),
+_lastStallReport(),
+_stallCounts(),
+_stallActive(false),
+_stallLogged(false),
+_suppressedStalls(0),
+_lastStallLogTime() {
     // Get the algorithm and configure it
     configureAlgorithm();
   epicsTimeGetCurrent(&_lastActuatorTimestamp);
+  resetStallWatch();
 }
 
 Loop::~Loop() {
@@ -264,6 +292,12 @@ int Loop::reconfigure(PatternMask patternMask) {
 
     // Flag calculate() to get the latest measurements
     _firstPass = true;
+
+    // Start stall detection fresh for the new configuration
+    epicsTimeStamp now;
+    epicsTimeGetCurrent(&now);
+    closeStall("loop reconfigured", now);
+    resetStallWatch();
 
     return 0;
 }
@@ -493,6 +527,16 @@ int Loop::calculate(Pattern pattern) {
     // the first pattern plus the offset between patterns. If there is beam,
     // then the actuator value is calculated.
     if (!pattern.hasBeam() && !_configuration->_fakeBeam) {
+        // A stall cannot continue without beam: close it once no stalled
+        // beam cycle has been seen for a while, so STALLACTIVE drops at the
+        // right time instead of staying set through a beam-off period
+        if (_stallStart.secPastEpoch != 0) {
+            epicsTimeStamp now;
+            epicsTimeGetCurrent(&now);
+            if (_lastStallCycle.secPastEpoch + STALL_GAP_SECONDS < now.secPastEpoch) {
+                endStallRun("no beam", now);
+            }
+        }
         _algorithm->setActuatorsReference();
         return 0;
     }
@@ -527,6 +571,7 @@ int Loop::calculate(Pattern pattern) {
     // discarded and the calculation returns an error.
     if (checkMeasurementStatus(pattern.getPulseId()) != 0) {
         discardLatestMeasurements();
+        noteStalledCycle(STALL_MEAS_STATUS);
         return -2;
     }
 
@@ -762,32 +807,47 @@ int Loop::setDevices(bool skip) {
     epicsTimeStamp bsaTS;
 	  evrTimeGet(&bsaTS, 0);    
 
-    bool actuatorSettingFailed = false;
+    // Count actuators that have a new value waiting to go out, so a cycle
+    // that writes nothing can be told apart from "no value was pending"
+    int pendingCount = 0;
+    for (actIt = _actuators.begin(); actIt != _actuators.end(); ++actIt) {
+        if ((*actIt)->peekStatus() == DataPoint::SET) {
+            pendingCount++;
+        }
+    }
 
+    bool wroteAny = false;
     for (actIt = _actuators.begin();
             actIt != _actuators.end(); ++actIt) {
-      if ((*actIt)->write(send) == 0) {
-	if (_lastActuatorTimestamp.secPastEpoch == 0) {
-	  _lastActuatorTimestamp = timestamp;
-	}
-	else {
-	  // Update PV if last set happened after 5 seconds...
-	  if (_lastActuatorTimestamp.secPastEpoch < (timestamp.secPastEpoch - 5)) {
-	    epicsTimeToStrftime(_timeString, sizeof(_timeString), "%Y/%m/%d %H:%M:%S", &timestamp);
-	    _configuration->_actuatorLastUpdatePv = _timeString;
-	    _configuration->_actuatorLastUpdatePv.scanIoRequest();
-	    _lastActuatorTimestamp = timestamp;
-	  }
-
-	  // If last update happened more then 30 seconds ago set an alarm...
-	  if (_lastActuatorTimestamp.secPastEpoch < (timestamp.secPastEpoch - 30)) {
-	    epicsTimeToStrftime(_timeString, sizeof(_timeString), "%Y/%m/%d %H:%M:%S", &_lastActuatorTimestamp);
-	    _configuration->_logger << Log::showtime << "Last actuator set on " << _timeString << ". Feedback may be stuck."
-				    << Log::flushpvonly;
-	  }
-	}
-      }
+        if ((*actIt)->write(send) == 0) {
+            wroteAny = true;
+        }
     }
+
+    if (wroteAny) {
+        // Update ACTUATOR_LAST_UPDATE PV at most every 5 seconds
+        if (_lastActuatorTimestamp.secPastEpoch == 0 ||
+            _lastActuatorTimestamp.secPastEpoch + 5 < timestamp.secPastEpoch) {
+            epicsTimeToStrftime(_timeString, sizeof(_timeString), "%Y/%m/%d %H:%M:%S", &timestamp);
+            _configuration->_actuatorLastUpdatePv = _timeString;
+            _configuration->_actuatorLastUpdatePv.scanIoRequest();
+            _lastActuatorTimestamp = timestamp;
+        }
+        noteActuatorWrite(timestamp);
+    } else if (skip) {
+        noteStalledCycle(STALL_LOOP_BEHIND);
+    } else if (pulseMismatch) {
+        noteStalledCycle(STALL_ACT_PULSE_MISMATCH);
+    } else if (pendingCount == 0) {
+        noteStalledCycle(STALL_NOTHING_TO_WRITE);
+    } else {
+        // noteStalledCycle() ignores COMPUTE mode, where no writes are expected
+        noteStalledCycle(STALL_WRITE_FAILED);
+    }
+
+    // In ENABLE mode a cycle that wrote nothing is a failure: do not let it
+    // clear the status message (that used to hide stalled feedbacks)
+    bool actuatorSettingFailed = (_configuration->_mode == true && !wroteAny);
 
     // Write state values to FcomBlob
     StateSet::iterator stateIt;
@@ -810,6 +870,8 @@ int Loop::setDevices(bool skip) {
 	_configuration->_logger << Log::clearpv;
 	_configuration->_clearStatusCounter = 0;
       }
+    } else {
+      _configuration->_clearStatusCounter = 0;
     }
 
     return 0;
@@ -896,6 +958,11 @@ int Loop::setFeedbackDevices(bool measurements, bool actuators) {
  * @author L.Piccoli
  */
 void Loop::disconnectDevices() {
+    // Feedback is being turned OFF: any stall is over
+    epicsTimeStamp now;
+    epicsTimeGetCurrent(&now);
+    endStallRun("feedback turned OFF", now);
+
     ActuatorSet::iterator actIt;
     for (actIt = _actuators.begin(); actIt != _actuators.end(); ++actIt) {
         ActuatorDevice *actuator = *actIt;
@@ -1067,4 +1134,280 @@ int Loop::resetAlgorithm() {
     }
 
     return 0;
+}
+
+
+/**
+ * Stall detection thresholds (seconds).
+ *
+ * STALL_TIMEOUT: a continuous run of beam cycles without any actuator write
+ *   must last this long before it is reported.
+ * STALL_GAP_SECONDS: if no stalled cycle is seen for this long (e.g. beam went
+ *   away) the run is considered over.
+ * STALL_REPORT_PERIOD: minimum time between repeated STATUSSTR messages.
+ * STALL_LOG_INTERVAL: minimum time between stall-start lines in the IOC log
+ *   (per Loop). Stalls inside this window are counted and the count is
+ *   included in the next logged line.
+ */
+// (constants are defined near the top of this file)
+
+/**
+ * Clear the bookkeeping for the current stall. Called at construction, on
+ * reconfigure, after a successful actuator write and while in COMPUTE mode.
+ * The IOC log rate limit state (_lastStallLogTime, _suppressedStalls) is
+ * deliberately kept.
+ */
+void Loop::resetStallWatch() {
+    epicsTimeGetCurrent(&_lastWriteTime);
+    _stallStart.secPastEpoch = 0;
+    _stallStart.nsec = 0;
+    _lastStallCycle.secPastEpoch = 0;
+    _lastStallCycle.nsec = 0;
+    _lastStallReport.secPastEpoch = 0;
+    _lastStallReport.nsec = 0;
+    for (int i = 0; i < STALL_REASON_COUNT; ++i) {
+        _stallCounts[i] = 0;
+    }
+}
+
+/**
+ * @return "<LOOP> P<n>" used to tag IOC log lines
+ */
+std::string Loop::stallLabel() {
+    std::ostringstream label;
+    label << _configuration->_slotName << " P";
+    if (_algorithm != NULL) {
+        label << _algorithm->getPatternIndex() + 1;
+    } else {
+        label << "?";
+    }
+    return label.str();
+}
+
+/**
+ * @return "reason=count, ..." for the reasons seen in the current stall
+ */
+std::string Loop::formatStallReasons() {
+    static const char *reasonNames[STALL_REASON_COUNT] = {
+        "loop behind",
+        "meas status/pulseid",
+        "act pulseid",
+        "no value pending",
+        "write failed"
+    };
+
+    std::ostringstream reasons;
+    bool first = true;
+    for (int i = 0; i < STALL_REASON_COUNT; ++i) {
+        if (_stallCounts[i] > 0) {
+            if (!first) {
+                reasons << ", ";
+            }
+            reasons << reasonNames[i] << "=" << _stallCounts[i];
+            first = false;
+        }
+    }
+    return reasons.str();
+}
+
+/**
+ * Write the end of a stall to the IOC log, but only if its start was
+ * logged, so every logged start gets exactly one matching end line.
+ *
+ * The end time is always the last stalled beam cycle seen, so the duration
+ * is right even when the line is written much later (e.g. the stall was
+ * followed by a long beam-off/maintenance period, and is only closed when
+ * beam returns or the loop is restarted).
+ *
+ * @param how why the stall is considered over
+ * @param now current time (when the end was noticed)
+ */
+void Loop::closeStall(const char *how, const epicsTimeStamp &now) {
+    setStallActive(false);
+
+    if (!_stallLogged) {
+        return;
+    }
+    _stallLogged = false;
+
+    char endString[64];
+    epicsTimeToStrftime(endString, sizeof(endString),
+                        "%Y/%m/%d %H:%M:%S", &_lastStallCycle);
+    unsigned long duration = 0;
+    if (_lastStallCycle.secPastEpoch > _stallStart.secPastEpoch) {
+        duration = _lastStallCycle.secPastEpoch - _stallStart.secPastEpoch;
+    }
+    std::ostringstream late;
+    if (now.secPastEpoch > _lastStallCycle.secPastEpoch + STALL_GAP_SECONDS) {
+        char nowString[64];
+        epicsTimeToStrftime(nowString, sizeof(nowString),
+                            "%Y/%m/%d %H:%M:%S", &now);
+        late << ", noticed " << nowString;
+    }
+    errlogPrintf("FFSTALL %s: ended %s after %lus (%s%s) [%s]\n",
+                 stallLabel().c_str(), endString, duration, how,
+                 late.str().c_str(), formatStallReasons().c_str());
+}
+
+/**
+ * End the current stall run (if any) without touching the time of the last
+ * actuator write: close it (log + STALLACTIVE) and clear the run state so
+ * the next stalled cycle starts a new run.
+ *
+ * @param how why the stall is considered over
+ * @param now current time
+ */
+void Loop::endStallRun(const char *how, const epicsTimeStamp &now) {
+    if (_stallStart.secPastEpoch == 0) {
+        return;
+    }
+    closeStall(how, now);
+    _stallStart.secPastEpoch = 0;
+    _stallStart.nsec = 0;
+    _lastStallReport.secPastEpoch = 0;
+    _lastStallReport.nsec = 0;
+    for (int i = 0; i < STALL_REASON_COUNT; ++i) {
+        _stallCounts[i] = 0;
+    }
+}
+
+/**
+ * Mark this Loop (pattern) as in/out of a reported stall and update the
+ * STALLACTIVE PV, which is shared by all patterns of the loop and is 1
+ * while at least one of them is stalled. Transitions only.
+ *
+ * @param active true when the stall passes STALL_TIMEOUT, false when it ends
+ */
+void Loop::setStallActive(bool active) {
+    if (active == _stallActive) {
+        return;
+    }
+    _stallActive = active;
+
+    if (active) {
+        _configuration->_activeStalls++;
+        _configuration->_stallCountPv = _configuration->_stallCountPv.getValue() + 1;
+    } else if (_configuration->_activeStalls > 0) {
+        _configuration->_activeStalls--;
+    }
+
+    bool anyActive = (_configuration->_activeStalls > 0);
+    if (_configuration->_stallActivePv.getValue() != anyActive) {
+        _configuration->_stallActivePv = anyActive;
+        _configuration->_stallActivePv.scanIoRequest();
+    }
+}
+
+/**
+ * Called when at least one actuator was written in this cycle. If a stall
+ * had been reported, post a (no alarm) message saying writes resumed.
+ */
+void Loop::noteActuatorWrite(const epicsTimeStamp &now) {
+    if (_lastStallReport.secPastEpoch != 0) {
+        epicsTimeToStrftime(_timeString, sizeof(_timeString),
+                            "%Y/%m/%d %H:%M:%S", &_lastWriteTime);
+        _configuration->_logger << Log::showtime
+                                << "Actuator writes resumed (last write before stall "
+                                << _timeString << ")" << Log::flushpvnoalarm;
+    }
+    closeStall("actuator writes resumed", now);
+    resetStallWatch();
+    _lastWriteTime = now;
+}
+
+/**
+ * Called for a beam cycle in which no actuator was written, for a reason
+ * that does not otherwise post a status message. Once such cycles have
+ * continued for STALL_TIMEOUT seconds:
+ *  o STATUSSTR gets a message naming the reasons (with alarm), repeated at
+ *    most every STALL_REPORT_PERIOD seconds;
+ *  o the IOC log gets ONE "FFSTALL ... started" line, and one matching
+ *    "ended" line when the stall is over. Start lines are rate limited to
+ *    one per STALL_LOG_INTERVAL per Loop.
+ *
+ * Nothing is logged while there is no beam (this method is not called then)
+ * or in COMPUTE mode, so maintenance periods produce no output.
+ *
+ * @param reason why this cycle did not write any actuator
+ */
+void Loop::noteStalledCycle(StallReason reason) {
+    epicsTimeStamp now;
+    epicsTimeGetCurrent(&now);
+
+    if (_configuration->_mode == false) {
+        closeStall("MODE set to COMPUTE", now);
+        resetStallWatch();
+        return;
+    }
+
+    // Start a new run if there is none, or if the previous stalled cycle
+    // was too long ago (e.g. no beam in between). A logged stall that ended
+    // that way is closed at the time of its last stalled cycle.
+    if (_stallStart.secPastEpoch == 0 ||
+        _lastStallCycle.secPastEpoch + STALL_GAP_SECONDS < now.secPastEpoch) {
+        endStallRun("no further stalled beam cycles", now);
+        _stallStart = now;
+    }
+    _lastStallCycle = now;
+    _stallCounts[reason]++;
+
+    // Cumulative per-reason cycle counters (archivable), counted for every
+    // stalled cycle, also for stalls shorter than STALL_TIMEOUT
+    PvData<double> *reasonPv = NULL;
+    switch (reason) {
+    case STALL_LOOP_BEHIND:        reasonPv = &_configuration->_stallBehindCyclesPv; break;
+    case STALL_MEAS_STATUS:        reasonPv = &_configuration->_stallMeasCyclesPv; break;
+    case STALL_ACT_PULSE_MISMATCH: reasonPv = &_configuration->_stallActPulseIdCyclesPv; break;
+    case STALL_NOTHING_TO_WRITE:   reasonPv = &_configuration->_stallNoValueCyclesPv; break;
+    case STALL_WRITE_FAILED:       reasonPv = &_configuration->_stallWriteFailCyclesPv; break;
+    default: break;
+    }
+    if (reasonPv != NULL) {
+        *reasonPv = reasonPv->getValue() + 1;
+    }
+
+    if (now.secPastEpoch < _stallStart.secPastEpoch + STALL_TIMEOUT) {
+        return;
+    }
+    if (_lastStallReport.secPastEpoch != 0 &&
+        now.secPastEpoch < _lastStallReport.secPastEpoch + STALL_REPORT_PERIOD) {
+        return;
+    }
+    bool firstReport = (_lastStallReport.secPastEpoch == 0);
+    _lastStallReport = now;
+    if (firstReport) {
+        setStallActive(true);   // STALLACTIVE=1, STALLCNT+1
+    }
+
+    std::string reasons = formatStallReasons();
+    epicsTimeToStrftime(_timeString, sizeof(_timeString),
+                        "%Y/%m/%d %H:%M:%S", &_lastWriteTime);
+
+    // STATUSSTR (with alarm); goes to the console only if ffLogOn is set
+    _configuration->_logger << Log::showtime << "No actuator write since "
+                            << _timeString << " (" << reasons.c_str()
+                            << ")" << Log::flushpv;
+
+    // Permanent record: one line per stall, rate limited
+    if (firstReport) {
+        if (_lastStallLogTime.secPastEpoch == 0 ||
+            _lastStallLogTime.secPastEpoch + STALL_LOG_INTERVAL <= now.secPastEpoch) {
+            char startString[64];
+            epicsTimeToStrftime(startString, sizeof(startString),
+                                "%Y/%m/%d %H:%M:%S", &_stallStart);
+            std::ostringstream suppressed;
+            if (_suppressedStalls > 0) {
+                suppressed << "; " << _suppressedStalls
+                           << " earlier stall(s) not logged (rate limit)";
+            }
+            errlogPrintf("FFSTALL %s: started %s, last actuator write %s [%s]%s\n",
+                         stallLabel().c_str(), startString, _timeString,
+                         reasons.c_str(), suppressed.str().c_str());
+            _stallLogged = true;
+            _lastStallLogTime = now;
+            _suppressedStalls = 0;
+        } else {
+            _suppressedStalls++;
+        }
+    }
 }

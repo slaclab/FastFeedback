@@ -469,6 +469,30 @@ public:
     PvData<std::string> _actuatorLastUpdatePv;
 
     /**
+     * Stall diagnostics, updated by Loop (see Loop::noteStalledCycle()).
+     * Shared by all Loops (patterns) of this LoopThread. Counters are
+     * cumulative since IOC boot so archived values can be differenced
+     * over any time window.
+     *
+     * _stallActivePv  -> $(LOOP):STALLACTIVE, 1 while any pattern has been
+     *                    stalled (beam, ENABLE, no actuator write) >= 30 s
+     * _stallCountPv   -> $(LOOP):STALLCNT, number of such stalls
+     * _stall*CyclesPv -> $(LOOP):STALL<reason>, number of beam cycles in
+     *                    ENABLE mode that wrote no actuator, by reason
+     *                    (counted even for stalls shorter than 30 s)
+     */
+    PvData<bool> _stallActivePv;
+    PvData<double> _stallCountPv;
+    PvData<double> _stallBehindCyclesPv;
+    PvData<double> _stallMeasCyclesPv;
+    PvData<double> _stallActPulseIdCyclesPv;
+    PvData<double> _stallNoValueCyclesPv;
+    PvData<double> _stallWriteFailCyclesPv;
+
+    /** Number of Loops (patterns) currently in a reported stall */
+    int _activeStalls;
+
+    /**
      * Each loop has its own Logger.
      */
     Log _logger;
