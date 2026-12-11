@@ -105,6 +105,10 @@ public:
       _patternIndex = patternIndex;
     }
 
+    int getPatternIndex() {
+      return _patternIndex;
+    }
+
     std::string getName() {
         return _name;
     }

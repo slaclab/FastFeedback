@@ -284,6 +284,87 @@ record(bo, "FBCK:$(AREA):$(LOOP):SAVE") {
   field(ONAM, "Yes")
 }
 
+# ============================================================================
+# Stall diagnostics (see Loop::noteStalledCycle()).
+# A "stalled cycle" is a beam cycle in ENABLE mode that wrote no actuator.
+# A "stall" is >= 30 s of consecutive stalled cycles.
+# Counters are cumulative since IOC boot: difference archived values over a
+# time window to see why the feedback stopped writing in that window.
+# ============================================================================
+record(bi, "FBCK:$(AREA):$(LOOP):STALLACTIVE") {
+  field(DESC, "Stalled: beam, no act. write >=30s")
+  field(PINI, "YES")
+  field(VAL, "0")
+  field(ZNAM, "OK")
+  field(ONAM, "STALLED")
+  field(ZSV, "NO_ALARM")
+  field(OSV, "MINOR")
+  field(DTYP, "FfConfig")
+  field(SCAN, "I/O Intr")
+  field(INP, "@$(LOOP) STALLACTIVE")
+  field(PRIO, "LOW")
+}
+
+record(ai, "FBCK:$(AREA):$(LOOP):STALLCNT") {
+  field(DESC, "# stalls >=30s since boot")
+  field(PINI, "YES")
+  field(DTYP, "FfConfig")
+  field(SCAN, "1 second")
+  field(INP, "@$(LOOP) STALLCNT")
+  field(PREC, "0")
+  field(PRIO, "LOW")
+}
+
+record(ai, "FBCK:$(AREA):$(LOOP):STALLBEHIND") {
+  field(DESC, "Stalled cyc: loop behind (skip)")
+  field(PINI, "YES")
+  field(DTYP, "FfConfig")
+  field(SCAN, "1 second")
+  field(INP, "@$(LOOP) STALLBEHIND")
+  field(PREC, "0")
+  field(PRIO, "LOW")
+}
+
+record(ai, "FBCK:$(AREA):$(LOOP):STALLMEAS") {
+  field(DESC, "Stalled cyc: meas status/pulseid")
+  field(PINI, "YES")
+  field(DTYP, "FfConfig")
+  field(SCAN, "1 second")
+  field(INP, "@$(LOOP) STALLMEAS")
+  field(PREC, "0")
+  field(PRIO, "LOW")
+}
+
+record(ai, "FBCK:$(AREA):$(LOOP):STALLACTPID") {
+  field(DESC, "Stalled cyc: actuator pulseid")
+  field(PINI, "YES")
+  field(DTYP, "FfConfig")
+  field(SCAN, "1 second")
+  field(INP, "@$(LOOP) STALLACTPID")
+  field(PREC, "0")
+  field(PRIO, "LOW")
+}
+
+record(ai, "FBCK:$(AREA):$(LOOP):STALLNOVAL") {
+  field(DESC, "Stalled cyc: no act. value pending")
+  field(PINI, "YES")
+  field(DTYP, "FfConfig")
+  field(SCAN, "1 second")
+  field(INP, "@$(LOOP) STALLNOVAL")
+  field(PREC, "0")
+  field(PRIO, "LOW")
+}
+
+record(ai, "FBCK:$(AREA):$(LOOP):STALLWRFAIL") {
+  field(DESC, "Stalled cyc: actuator write failed")
+  field(PINI, "YES")
+  field(DTYP, "FfConfig")
+  field(SCAN, "1 second")
+  field(INP, "@$(LOOP) STALLWRFAIL")
+  field(PREC, "0")
+  field(PRIO, "LOW")
+}
+
 #! Further lines contain data used by VisualDCT
 #! View(1240,158,1.0)
 #! Record("FBCK:$(AREA):$(LOOP):STATUSALARM",1140,334,0,0,"FBCK:$(AREA):$(LOOP):STATUSALARM")
