@@ -298,7 +298,7 @@ record(bi, "FBCK:$(AREA):$(LOOP):STALLACTIVE") {
   field(ZNAM, "OK")
   field(ONAM, "STALLED")
   field(ZSV, "NO_ALARM")
-  field(OSV, "MINOR")
+  field(OSV, "MAJOR")
   field(DTYP, "FfConfig")
   field(SCAN, "I/O Intr")
   field(INP, "@$(LOOP) STALLACTIVE")
@@ -351,6 +351,26 @@ record(ai, "FBCK:$(AREA):$(LOOP):STALLNOVAL") {
   field(DTYP, "FfConfig")
   field(SCAN, "1 second")
   field(INP, "@$(LOOP) STALLNOVAL")
+  field(PREC, "0")
+  field(PRIO, "LOW")
+}
+
+record(ai, "FBCK:$(AREA):$(LOOP):STALLALGOERR") {
+  field(DESC, "Stalled cyc: algorithm error")
+  field(PINI, "YES")
+  field(DTYP, "FfConfig")
+  field(SCAN, "1 second")
+  field(INP, "@$(LOOP) STALLALGOERR")
+  field(PREC, "0")
+  field(PRIO, "LOW")
+}
+
+record(ai, "FBCK:$(AREA):$(LOOP):STALLBEAMLOSS") {
+  field(DESC, "# stalls >=2s that ended in beam loss")
+  field(PINI, "YES")
+  field(DTYP, "FfConfig")
+  field(SCAN, "1 second")
+  field(INP, "@$(LOOP) STALLBEAMLOSS")
   field(PREC, "0")
   field(PRIO, "LOW")
 }

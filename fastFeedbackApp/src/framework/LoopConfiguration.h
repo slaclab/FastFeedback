@@ -488,6 +488,13 @@ public:
     PvData<double> _stallActPulseIdCyclesPv;
     PvData<double> _stallNoValueCyclesPv;
     PvData<double> _stallWriteFailCyclesPv;
+    PvData<double> _stallAlgoErrCyclesPv;
+
+    /**
+     * $(LOOP):STALLBEAMLOSS, number of stalls (>= 2 s) that ended because
+     * the beam went away while the feedback was stalled
+     */
+    PvData<double> _stallBeamLossPv;
 
     /** Number of Loops (patterns) currently in a reported stall */
     int _activeStalls;

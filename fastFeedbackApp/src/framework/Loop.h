@@ -58,6 +58,7 @@ public:
     int setFeedbackDevices(bool measurements, bool actuators);
     void disconnectDevices();
     void checkFcom();
+    void checkStallTimeout();
 
     friend class LoopTest;
 
@@ -96,14 +97,31 @@ private:
         STALL_ACT_PULSE_MISMATCH,  // actuator pulse id mismatch
         STALL_NOTHING_TO_WRITE,    // no actuator had a SET value (states unused)
         STALL_WRITE_FAILED,        // value pending but channel write failed
+        STALL_ALGO_ERROR,          // algorithm failed (limits, exception...)
         STALL_REASON_COUNT
     };
+
+    /** How a stall ended */
+    enum StallEnd {
+        STALL_END_WRITES_RESUMED = 0,
+        STALL_END_BEAM_LOST,       // beam cycles showed no beam / no valid meas.
+        STALL_END_NO_CYCLES,       // no beam cycles received at all (ambiguous)
+        STALL_END_COMPUTE,         // MODE set to COMPUTE
+        STALL_END_OFF,             // STATE set to OFF
+        STALL_END_RECONFIGURED
+    };
+
+    /** Max number of states whose worst error is tracked during a stall */
+    static const int MAX_STALL_STATES = 10;
 
     void noteStalledCycle(StallReason reason);
     void noteActuatorWrite(const epicsTimeStamp &now);
     void resetStallWatch();
-    void closeStall(const char *how, const epicsTimeStamp &now);
-    void endStallRun(const char *how, const epicsTimeStamp &now);
+    void closeStall(StallEnd how, const epicsTimeStamp &now);
+    void endStallRun(StallEnd how, const epicsTimeStamp &now);
+    void noteNoBeamCycle();
+    void foldStateErrors();
+    std::string formatStateErrors();
     void setStallActive(bool active);
     std::string formatStallReasons();
     std::string stallLabel();
@@ -216,6 +234,21 @@ private:
 
     /** Time the last stall start was written to the IOC log (0 = never) */
     epicsTimeStamp _lastStallLogTime;
+
+    /** First no-beam cycle seen while the current stall is open (0 = none) */
+    epicsTimeStamp _beamGoneSince;
+
+    /** True if the algorithm computed the states in the current cycle */
+    bool _statesFresh;
+
+    /** Worst |state error| seen during the current stall, per state S1..Sn */
+    double _stallMaxErr[MAX_STALL_STATES];
+
+    /** Time the last "stalled, then beam lost" line was logged (0 = never) */
+    epicsTimeStamp _lastBeamLossLogTime;
+
+    /** "stalled, then beam lost" lines not logged because of rate limit */
+    unsigned long _suppressedBeamLoss;
 };
 
 FF_NAMESPACE_END
