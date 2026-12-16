@@ -77,6 +77,16 @@ caput FBCK:FB04:LG02:A7DEVNAME       NULL
 caput FBCK:FB04:LG02:A8DEVNAME       NULL 
 caput FBCK:FB04:LG02:A9DEVNAME       NULL 
 caput FBCK:FB04:LG02:A10DEVNAME      NULL 
+caput FBCK:FB04:LG02:A1.EGU          MeV
+caput FBCK:FB04:LG02:A2.EGU          MeV
+caput FBCK:FB04:LG02:A3.EGU          deg
+caput FBCK:FB04:LG02:A4.EGU          MeV
+caput FBCK:FB04:LG02:A5.EGU          deg
+caput FBCK:FB04:LG02:A6.EGU          MeV
+caput FBCK:FB04:LG02:A7.EGU          NULL
+caput FBCK:FB04:LG02:A8.EGU          NULL
+caput FBCK:FB04:LG02:A9.EGU          NULL
+caput FBCK:FB04:LG02:A10.EGU         NULL
 caput FBCK:FB04:LG02:A1USED          YES
 caput FBCK:FB04:LG02:A2USED          YES
 caput FBCK:FB04:LG02:A3USED          YES
