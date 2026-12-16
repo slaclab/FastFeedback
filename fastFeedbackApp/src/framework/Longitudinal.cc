@@ -31,6 +31,7 @@ Longitudinal::Longitudinal(std::string algorithmName) :
 Algorithm(algorithmName),
 _dl2EnergyActuator(NULL),
 _firstCalculate(true),
+_noValidMeasurements(false),
 _blenBc1Average(BLEN_AVERAGE_ELEMENTS, "BC1 BLEN Average"),
 _blenBc2Average(BLEN_AVERAGE_ELEMENTS, "BC2 BLEN Average"),
 _dl1Path(NO_MEASUREMENT),
@@ -1023,6 +1024,7 @@ int Longitudinal::checkMeasurementStatus() {
 	*/
     }
 
+    _noValidMeasurements = allInvalid;
     if (allInvalid) {
       _loopConfiguration->_logger << Log::showtime
 				  << "No valid measurements, no beam"

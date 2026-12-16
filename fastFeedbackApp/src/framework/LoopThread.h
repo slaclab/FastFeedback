@@ -119,6 +119,7 @@ private:
     int changeMode(bool statePv, bool modePv);
     int reconfigure(bool statePv, bool modePv);
     int disconnectDevices(bool turnFeedbackOff = true);
+    int clearActuatorFbckPvs();
     int resetActuators();
 
     int checkMode();

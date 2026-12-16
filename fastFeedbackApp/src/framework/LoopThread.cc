@@ -122,6 +122,12 @@ int LoopThread::processEvent(Event& event) {
       if (_firstLoop != NULL) {
 	_firstLoop->checkFcom();
       }
+      // Close stalls that ended because no more beam cycles arrive (e.g.
+      // beam lost and the POI no longer matches): time-based, needs no beam
+      for (std::vector<Loop *>::iterator lIt = _loops.begin();
+           lIt != _loops.end(); ++lIt) {
+        (*lIt)->checkStallTimeout();
+      }
       return 0;
     case PATTERN_EVENT:
       value = -1;

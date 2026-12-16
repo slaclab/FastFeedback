@@ -105,11 +105,24 @@ public:
       _patternIndex = patternIndex;
     }
 
+    int getPatternIndex() {
+      return _patternIndex;
+    }
+
     std::string getName() {
         return _name;
     }
     
     virtual void setActuatorsReference();
+
+    /**
+     * @return true if the last calculate() failed because there was no beam
+     * (e.g. all measurements invalid). Used by Loop stall detection to tell
+     * "beam went away" apart from other calculation failures.
+     */
+    virtual bool lastCycleHadNoBeam() {
+        return false;
+    }
 
 protected:
     LoopConfiguration *_loopConfiguration;

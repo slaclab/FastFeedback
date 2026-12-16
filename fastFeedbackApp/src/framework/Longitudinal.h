@@ -168,6 +168,11 @@ public:
     virtual int reset();
     virtual void setActuatorsReference();
 
+    /** True if the last checkMeasurementStatus() found no valid measurement */
+    virtual bool lastCycleHadNoBeam() {
+        return _noValidMeasurements;
+    }
+
 protected:
     void checkActuatorLimits();
     int checkConfiguration();
@@ -211,6 +216,9 @@ protected:
      * is invoked the first time.
      */
     bool _firstCalculate;
+
+    /** Set by checkMeasurementStatus(): all measurements invalid (no beam) */
+    bool _noValidMeasurements;
 
     /**
      * Keep the last state of the $(LOOP):SxxUSED PV. If a change in the
