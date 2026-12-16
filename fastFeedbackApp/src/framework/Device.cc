@@ -381,6 +381,20 @@ bool Device::isSetFbckPvEnabled() {
  * @author L.Piccoli
  */
 int Device::createFbckPv(CommunicationChannel::AccessType accessType) {
+    std::string fbckName = getFbckPvName();
+    _fbckCommunicationChannel = new CaChannel(accessType, fbckName);
+    return 0;
+}
+
+/**
+ * Build the FBCK PV name for this device (see the createFbckPv() comment
+ * above for the naming rules).
+ *
+ * Throws an Exception if no safe name can be built.
+ *
+ * @return the FBCK PV name
+ */
+std::string Device::getFbckPvName() {
     // If name contains ":GETFCOM_x" then we must remove it before
     // appending ":FBCK"
     std::string deviceName = _devNamePv.getValue();
@@ -429,6 +443,15 @@ int Device::createFbckPv(CommunicationChannel::AccessType accessType) {
             // For _feedbackTypePv == 1 (SXR):
             fbckName += ":FBCK2";
         }
+        else {
+            // Without this, fbckName would be the device PV itself
+            // (e.g. ACCL:LI24:2:ADES) and 0/1 would be written to it.
+            _stringStream.str(std::string()); // Clear the stream
+            _stringStream << "Invalid FBCK_TYPE "
+                          << ExecConfiguration::getInstance().getFeedbackType()
+                          << " for ACCL device " << deviceName;
+            throw Exception(_stringStream.str());
+        }
       } // if there is no ACCL, remove last part of PV name and add ":FBCK"
       else {
         fbckName = deviceName.substr(0, lastColon);
@@ -436,8 +459,33 @@ int Device::createFbckPv(CommunicationChannel::AccessType accessType) {
       }
     }
 
-    _fbckCommunicationChannel = new CaChannel(accessType, fbckName);
+    return fbckName;
+}
 
+/**
+ * Write 0 to the FBCK PV even if the device is not connected (e.g. the
+ * loop never configured). Used when STATE is commanded OFF.
+ *
+ * @return 0 on success (or nothing to do), -1 on failure
+ */
+int Device::clearFeedbackPv() {
+    if (_fbckCommunicationChannel != NULL) {
+        return setFeedbackPv(false);
+    }
+    if (isFile() || isNull() || !_setFbckPv ||
+        _devNamePv.getValue().size() <= 2) {
+        return 0;
+    }
+#ifdef CONTROL_ACTUATORS
+    try {
+        CaChannel channel(CommunicationChannel::WRITE_ONLY, getFbckPvName());
+        return channel.write(0.0);
+    } catch (Exception &e) {
+        Log::getInstance() << "ERROR: Cannot clear FBCK PV for "
+                           << getDeviceName().c_str() << Log::flush;
+        return -1;
+    }
+#endif
     return 0;
 }
 

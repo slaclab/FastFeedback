@@ -119,6 +119,7 @@ private:
     int changeMode(bool statePv, bool modePv);
     int reconfigure(bool statePv, bool modePv);
     int disconnectDevices(bool turnFeedbackOff = true);
+    int clearActuatorFbckPvs();
     int resetActuators();
 
     int checkMode();
@@ -155,6 +156,13 @@ private:
      * transition between ON/OFF & OFF/ON.
      */
     bool _previousState;
+
+    /**
+     * Last raw STATE value seen by checkMode(). Unlike _previousState it is
+     * updated even when reconfigure() fails, so a commanded ON->OFF edge is
+     * still detected after a failed turn-on.
+     */
+    bool _lastCommandedState;
 
     /**
      * Defines whether the Loop is in compute only mode (i.e. all actuator

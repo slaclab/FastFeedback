@@ -189,6 +189,7 @@ public:
     PatternMask getPatternMask();
     virtual void show();
     int setFeedbackPv(bool state);
+    int clearFeedbackPv();
     bool getFeedbackPv();
 
     bool operator==(const Device &other);
@@ -367,6 +368,7 @@ protected:
 			  CommunicationChannel::AccessType accessType);
     std::string getFileChannelName(std::string fileName, int patternIndex);
     int createFbckPv(CommunicationChannel::AccessType accessType);
+    std::string getFbckPvName();
 };
 
 struct DeviceCompare {

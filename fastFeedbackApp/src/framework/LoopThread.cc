@@ -49,6 +49,7 @@ _configured(false) {
     _configuration->_eventReceiver = this;
     _previousState = _enabledPv.getValue();
     _previousMode = _modePv.getValue();
+    _lastCommandedState = _previousState;
 }
 
 LoopThread::~LoopThread() {
@@ -166,8 +167,14 @@ int LoopThread::checkMode() {
   bool modePv = _modePv.getValue();
 
   int value = 0;
+  // A STATE ON->OFF command must always run the OFF path and release the
+  // FBCK PVs, even if the previous ON failed (ACT_STATE stayed OFF and
+  // _previousState was never updated).
+  bool offCommanded = (statePv == false && _lastCommandedState == true);
+  _lastCommandedState = statePv;
+
   // If the STATE PV is still the same, check if MODE has changed
-  if (statePv == _previousState) {
+  if (statePv == _previousState && !offCommanded) {
     // If MODE is still the same, just return
     if (modePv == _previousMode) {
       return 0;
@@ -227,14 +234,11 @@ int LoopThread::disconnectDevices(bool turnFeedbackOff) {
     PatternManager::getInstance().disable();
     MeasurementCollector::getInstance().lock();
 
+    int status = 0;
     if (turnFeedbackOff) {
-      if (_firstLoop->setFeedbackDevices(false, false) != 0) {
-	  MeasurementCollector::getInstance().unlock();
-	  PatternManager::getInstance().enable();
-	  PatternManager::getInstance().unlock();
-
-	  return -1;
-        }
+      // Keep going on failure: the loop is stopping either way, and leaving
+      // devices connected only hides the problem.
+      status = _firstLoop->setFeedbackDevices(false, false);
       /*
       for (it = _loops.begin(); it != _loops.end(); ++it) {
         loop = (*it);
@@ -257,7 +261,36 @@ int LoopThread::disconnectDevices(bool turnFeedbackOff) {
     PatternManager::getInstance().enable();
     PatternManager::getInstance().unlock();
 
-    return 0;
+    return status;
+}
+
+/**
+ * Write 0 to the FBCK PV of every named actuator (up to ACTNUM) of the
+ * first pattern. Used when STATE is commanded OFF while the loop is not
+ * configured, i.e. the actuator FBCK channels do not exist.
+ *
+ * Continues past failures so one bad device does not leave the others at 1.
+ *
+ * @return 0 if all cleared, -1 if at least one failed
+ */
+int LoopThread::clearActuatorFbckPvs() {
+    if (_configuration->_actuators.empty()) {
+        return 0;
+    }
+    ActuatorSet *actuators = _configuration->_actuators.begin()->second;
+    long maxDevices = _configuration->_actNumPv.getValue();
+    long count = 0;
+    int status = 0;
+    for (ActuatorSet::iterator it = actuators->begin();
+         it != actuators->end() && count < maxDevices; ++it) {
+        if ((*it)->getDeviceName().size() > 2) {
+            ++count;
+            if ((*it)->clearFeedbackPv() != 0) {
+                status = -1;
+            }
+        }
+    }
+    return status;
 }
 
 /**
@@ -426,7 +459,11 @@ int LoopThread::reconfigure(bool statePv, bool modePv) {
         if (_configuration->_configured == true) {
             // At this point disconnect all Devices, exclude them
             // from MeasurementCollector as well
-            disconnectDevices();
+            if (disconnectDevices() != 0) {
+                _configuration->_logger << Log::showtime
+                    << "ERROR: Feedback stopped but some FBCK PVs could not be cleared"
+                    << Log::flushpv;
+            }
 
             // Remove this thread from the CollectorThread list
 	    MeasurementCollector::getInstance().lock();
@@ -443,6 +480,15 @@ int LoopThread::reconfigure(bool statePv, bool modePv) {
 
             _configuration->_configured = false;
             _loopRateStats.clear();
+        }
+        else {
+            // Loop never configured (e.g. turn-on failed), so the actuator
+            // channels don't exist; release the FBCK PVs by name.
+            if (clearActuatorFbckPvs() != 0) {
+                _configuration->_logger << Log::showtime
+                    << "ERROR: Failed to clear some actuator FBCK PVs"
+                    << Log::flushpv;
+            }
         }
 	//        _configuration->_logger << Log::clearpv;
         return 0;
@@ -537,7 +583,9 @@ int LoopThread::reconfigure(bool statePv, bool modePv) {
       if (changeMode(statePv, modePv) != 0) {
 	// we failed, set feedback to OFF and release the other threads
 	statePv = false;
-	disconnectDevices(false);
+	// changeMode() may have already set some FBCK PVs to 1 before failing;
+	// turn them back OFF before disconnecting.
+	disconnectDevices(true);
 	MeasurementCollector::getInstance().unlock();
 	_configuration->_logger << "ERROR: Failed on changeMode()" << Log::cout;
 	PatternManager::getInstance().enable();

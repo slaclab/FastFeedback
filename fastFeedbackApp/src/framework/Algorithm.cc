@@ -45,6 +45,8 @@ int Algorithm::configure(LoopConfiguration *configuration,
  * @author L.Piccoli
  */
 int Algorithm::setFeedbackDevices(bool measurements, bool actuators) {
+    // Keep going on failure so one bad device does not leave the rest set
+    int status = 0;
     ActuatorSet::iterator actIt;
     for (actIt = _actuators->begin(); actIt != _actuators->end(); ++actIt) {
         ActuatorDevice *actuator = *actIt;
@@ -53,7 +55,7 @@ int Algorithm::setFeedbackDevices(bool measurements, bool actuators) {
 	    Log::getInstance() << "Cannot set "
 			       << actuator->getDeviceName().c_str() << " FBCK PV"
 			       << Log::flush;
-	    return -1;
+	    status = -1;
 	  }
 	}
     }
@@ -66,12 +68,12 @@ int Algorithm::setFeedbackDevices(bool measurements, bool actuators) {
             Log::getInstance() << "Cannot set "
 			       << measurement->getDeviceName().c_str() << " FBCK PV"
 			       << Log::flush;
-            return -1;
+            status = -1;
 	  }
 	}
     }
 
-    return 0;
+    return status;
 }
 
 /**

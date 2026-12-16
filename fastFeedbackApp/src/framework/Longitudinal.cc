@@ -235,7 +235,8 @@ int Longitudinal::setFeedbackDevices(bool measurements, bool actuators) {
 
   StateSet::iterator stateIt = _states->begin();
   ActuatorSet::iterator actIt = _actuators->begin();
-  for (; actIt != _actuators->end(); ++actIt, ++stateIt) {
+  // Only advance stateIt while it is valid (incrementing past end() is UB)
+  for (; actIt != _actuators->end(); ++actIt) {
       if (stateIt != _states->end()) {
 	// If actuators are being turned off it means the feedback is stopping
 	// or getting into COMPUTE mode. This requires FBCK PVs to be
@@ -248,6 +249,7 @@ int Longitudinal::setFeedbackDevices(bool measurements, bool actuators) {
 	else {
 	  (*actIt)->setUsedBy((*stateIt)->isUsed());
 	}
+	++stateIt;
       }
   }
 
